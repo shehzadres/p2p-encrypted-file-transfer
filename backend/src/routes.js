@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { config } from '../config/index.js';
-import { ROOM_CONFIG } from '../../shared/constants.js';
+import { ROOM_CONFIG } from '../shared/constants.js';
 
 const EXPIRY_PRESETS = {
   hour:  60 * 60 * 1000,

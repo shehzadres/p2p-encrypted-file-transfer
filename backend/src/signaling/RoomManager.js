@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid';
-import { ROOM_CONFIG, SIGNALING_EVENTS } from '../../../shared/constants.js';
+import { ROOM_CONFIG, SIGNALING_EVENTS } from '../../shared/constants.js';
 import { logger } from '../utils/logger.js';
 
 /**

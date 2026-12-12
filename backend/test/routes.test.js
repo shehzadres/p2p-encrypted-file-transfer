@@ -32,6 +32,9 @@ test('health and ICE configuration endpoints return usable responses', async () 
   assert.equal(ice.status, 200);
   assert.ok(Array.isArray(iceBody.iceServers));
   assert.ok(iceBody.iceServers.some((server) => String(server.urls).startsWith('stun:')));
+  assert.equal(iceBody.hasTurn, false);
+  assert.equal(iceBody.expiresIn, null);
+  assert.equal(ice.headers.get('cache-control'), 'no-store');
   assert.equal(healthBody.turn, iceBody.hasTurn);
 });
 

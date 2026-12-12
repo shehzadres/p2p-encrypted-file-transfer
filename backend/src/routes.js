@@ -131,7 +131,8 @@ export function createRoutes(rooms, { turnConfig = config.turn, fetchImpl = fetc
         (Array.isArray(server.urls) ? server.urls : [server.urls]).some((url) => String(url).startsWith('turn'))
       );
       res.set('Cache-Control', 'no-store');
-      res.json({ iceServers, hasTurn, expiresIn: turnConfig.ttlSeconds ?? null });
+      const hasExpiringTurn = Boolean(turnConfig.cloudflareKeyId || turnConfig.secret);
+      res.json({ iceServers, hasTurn, expiresIn: hasTurn && hasExpiringTurn ? turnConfig.ttlSeconds : null });
     } catch {
       res.status(502).json({ error: 'TURN credentials are temporarily unavailable' });
     }

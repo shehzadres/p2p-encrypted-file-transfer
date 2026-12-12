@@ -513,11 +513,9 @@ function parseRTCStats(report, prev) {
   };
 
   let prevDC = null;
-  let prevInbound = null;
   if (prev) {
     for (const s of prev.values()) {
-      if (s.type === 'data-channel')      prevDC = s;
-      if (s.type === 'inbound-rtp')       prevInbound = s;
+      if (s.type === 'data-channel') prevDC = s;
     }
   }
 

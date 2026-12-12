@@ -127,6 +127,7 @@ export function createRoutes(rooms) {
 
     res.status(201).json({
       roomId:       room.id,
+      hostToken:    room.hostToken,
       selfDestruct: room.selfDestruct,
       maxPeers:     room.maxPeers,
       expiryTier:   room.expiryTier,
@@ -159,6 +160,13 @@ export function createRoutes(rooms) {
     }
     const room = rooms.getRoom(req.params.roomId);
     if (!room) return res.status(404).json({ error: 'Room not found' });
+    const providedToken = req.get('x-room-host-token') ?? '';
+    const expectedToken = room.hostToken ?? '';
+    const provided = Buffer.from(providedToken);
+    const expected = Buffer.from(expectedToken);
+    if (!provided.length || provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+      return res.status(403).json({ error: 'Only the room creator can complete this transfer' });
+    }
     rooms.markTransferDone(req.params.roomId);
     res.json({ ok: true });
   });

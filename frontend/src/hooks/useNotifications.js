@@ -62,7 +62,7 @@ export function useNotifications() {
   return { notify };
 }
 
-function fireBrowserNotification(title, body, icon) {
+function fireBrowserNotification(title, body, _icon) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
     const n = new Notification(title, { body, icon: '/favicon.svg', silent: false });

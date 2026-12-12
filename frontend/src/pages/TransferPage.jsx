@@ -1,11 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Copy, Check, ArrowLeft, QrCode, Wifi, ChevronDown, ChevronUp, Flame, Users, FolderOpen } from 'lucide-react';
-import { ConnectionStepper } from '@/components/transfer/ConnectionStepper';
+import { Copy, Check, ArrowLeft, QrCode, Flame, Users, FolderOpen, ArrowUpRight } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
-import { StatusDot } from '@/components/ui/StatusDot';
-import { EmptyState } from '@/components/ui/EmptyState';
 import { DropZone } from '@/components/transfer/DropZone';
 import { TransferItem } from '@/components/transfer/TransferItem';
 import { TransferSummary } from '@/components/transfer/TransferSummary';
@@ -19,44 +15,37 @@ import { useAppStore, selectActiveTransfers, selectCompletedTransfers } from '@/
 import { buildRoomUrl } from '@/lib/utils';
 
 export default function TransferPage() {
-  const { roomId }         = useParams();
-  const navigate           = useNavigate();
+  const { roomId } = useParams();
+  const navigate = useNavigate();
   const { state, actions } = useAppStore();
 
-  const [copied,      setCopied]      = useState(false);
-  const [showQR,      setShowQR]      = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [showQR, setShowQR] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [queued,      setQueued]      = useState([]);
-  const queuedRef    = useRef([]);
+  const [queued, setQueued] = useState([]);
+  const queuedRef = useRef([]);
 
   const {
     connectionStatus, peerCount, peerList, fingerprint, keyExchangeDone,
     roomInfo, hasTurn, sendFiles, pauseTransfer, resumeTransfer, cancelTransfer, getPrimaryPC,
   } = useRoom(roomId, 'sender');
 
-  const roomUrl   = buildRoomUrl(roomId);
-  const hasPeers  = peerCount > 0;
+  const roomUrl = buildRoomUrl(roomId);
+  const hasPeers = peerCount > 0;
   const primaryPC = getPrimaryPC();
-  const isReady   = hasPeers && keyExchangeDone;
-  const isMulti   = (roomInfo?.maxPeers ?? 10) > 2;
-  const isSelfDest= roomInfo?.selfDestruct ?? false;
-
-  const active    = selectActiveTransfers(state);
+  const isReady = hasPeers && keyExchangeDone;
+  const isSelfDest = roomInfo?.selfDestruct ?? false;
+  const recipientLimit = Math.max(1, (roomInfo?.maxPeers ?? 10) - 1);
+  const active = selectActiveTransfers(state);
   const completed = selectCompletedTransfers(state);
 
-  // Flush queued files once the peer is ready and key exchange is complete.
-  // Must run in useEffect, not in the render body — calling sendFiles() during
-  // render triggers a store dispatch (addTransfer) which causes a "cannot update
-  // a component while rendering a different component" React warning.
-  // useEffect also ensures _sessionKey is non-null before deriveFileKey is called.
   useEffect(() => {
-    if (!isReady) return;
-    if (queuedRef.current.length === 0) return;
+    if (!isReady || queuedRef.current.length === 0) return;
     const toSend = [...queuedRef.current];
     queuedRef.current = [];
     setQueued([]);
     sendFiles(toSend);
-  }, [isReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isReady, sendFiles]);
 
   const onFiles = useCallback((files) => {
     if (!isReady) {
@@ -73,136 +62,68 @@ export default function TransferPage() {
     setTimeout(() => setCopied(false), 2000);
   }
 
-  const wsStatus = connectionStatus === 'error' ? 'error'
-    : hasPeers ? 'connected' : 'connecting';
-
   return (
-    <div className="nt-session-page flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 py-8" aria-label="Transfer room">
-      {/* Header */}
-      <header className="flex items-center gap-3 mb-8 animate-fade-in">
-        <button
-          onClick={() => navigate('/')}
-          className="btn-ghost p-2 rounded-xl"
-          aria-label="Back to home"
-        >
-          <ArrowLeft size={16} aria-hidden />
+    <main className="nt-room-workspace" aria-label="Transfer room">
+      <header className="nt-room-heading">
+        <button onClick={() => navigate('/')} className="nt-room-back" aria-label="Back to home">
+          <ArrowLeft size={17} aria-hidden />
         </button>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2.5 mb-0.5 flex-wrap">
-            <h1 className="text-xl font-bold text-bright tracking-tight">Transfer Room</h1>
-            {isSelfDest && (
-              <Badge variant="danger">
-                <Flame size={10} aria-hidden />Self-destruct
-              </Badge>
-            )}
-            <Badge variant={hasPeers ? 'success' : 'warning'}>
-              <StatusDot status={wsStatus} size="sm" />
-              {hasPeers
-                ? `${peerCount} peer${peerCount > 1 ? 's' : ''} connected`
-                : 'Waiting for peers'}
-            </Badge>
+        <div className="nt-room-heading-copy">
+          <div className="nt-room-title-line">
+            <h1>Transfer room</h1>
+            {isSelfDest && <span className="nt-room-one-time"><Flame size={12} /> One-time room</span>}
           </div>
-          <p className="text-muted text-xs font-mono truncate">{roomId}</p>
+          <p>Room <code>{roomId}</code></p>
+        </div>
+        <div className={`nt-room-presence ${hasPeers ? 'is-connected' : 'is-waiting'}`}>
+          <span />
+          {hasPeers ? `${peerCount} recipient${peerCount === 1 ? '' : 's'} connected` : 'Waiting for recipient'}
         </div>
       </header>
 
-      <ConnectionStepper
-        className="mb-6 animate-fade-in"
-        phase={!hasPeers ? 0 : !keyExchangeDone ? 1 : 2}
-        steps={[
-          { label: 'Invite',    hint: 'Share the link or QR' },
-          { label: 'Handshake', hint: 'Exchange keys' },
-          { label: 'Transfer',  hint: 'Drop files to send' },
-        ]}
-      />
+      <section className="nt-invite-panel" aria-labelledby="invite-heading">
+        <div className="nt-invite-copy">
+          <span className="nt-room-eyebrow">INVITATION</span>
+          <h2 id="invite-heading">Share this room</h2>
+          <p>Send the private link to the person receiving your files.</p>
+        </div>
+        <div className="nt-invite-actions">
+          <div className="nt-invite-url" title={roomUrl}>{roomUrl}</div>
+          <Button variant="outline" size="md" onClick={copyLink} className="nt-copy-action">
+            {copied ? <Check size={15} /> : <Copy size={15} />}
+            {copied ? 'Copied' : 'Copy link'}
+          </Button>
+          <Button variant="ghost" size="md" onClick={() => setShowQR(true)} aria-label="Show QR code" className="nt-qr-action">
+            <QrCode size={16} />
+            QR code
+          </Button>
+        </div>
+      </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* ── Main ── */}
-        <div className="lg:col-span-2 space-y-4">
-          {/* Share card */}
-          <div className="card animate-slide-up" style={{ animationDelay: '40ms' }}>
-            <div className="flex items-center gap-2 mb-4">
-              <Users size={14} className="text-accent" aria-hidden />
-              <h2 className="font-semibold text-text text-sm">
-                {isMulti ? 'Share with Recipients' : 'Share with Recipient'}
-              </h2>
-              {isSelfDest && (
-                <span className="ml-auto text-2xs text-danger/80 flex items-center gap-1 font-medium">
-                  <Flame size={10} aria-hidden />One-time link
-                </span>
-              )}
-            </div>
-            <div className="flex gap-2 mb-3">
-              <input
-                readOnly value={roomUrl}
-                className="input font-mono text-xs flex-1"
-                onFocus={(e) => e.target.select()}
-                aria-label="Room link"
-              />
-              <Button variant="outline" size="md" onClick={copyLink} className="shrink-0"
-                aria-label={copied ? 'Link copied' : 'Copy link'}>
-                {copied
-                  ? <Check size={14} className="text-success" aria-hidden />
-                  : <Copy size={14} aria-hidden />}
-                {copied ? 'Copied' : 'Copy'}
-              </Button>
-              <Button variant="ghost" size="md" onClick={() => setShowQR(true)}
-                className="shrink-0" aria-label="Show QR code">
-                <QrCode size={15} aria-hidden />
-              </Button>
-            </div>
-            <p className="text-muted text-xs">
-              Room code:{' '}
-              <code className="text-accent font-mono font-semibold ml-1 select-all">{roomId}</code>
-            </p>
-          </div>
-
-          {/* Waiting state */}
-          {!hasPeers && (
-            <div
-              className="glass rounded-2xl p-4 flex items-center gap-3 animate-fade-in border-border/50"
-              role="status"
-              aria-live="polite"
-            >
-              <div className="w-8 h-8 rounded-xl bg-accent-muted border border-accent/25
-                              flex items-center justify-center shrink-0">
-                <Wifi size={14} className="text-accent" aria-hidden />
-              </div>
+      <div className="nt-room-columns">
+        <div className="nt-room-main-column">
+          <section className="nt-send-section" aria-labelledby="send-heading">
+            <div className="nt-send-heading">
               <div>
-                <p className="text-sm font-medium text-text">
-                  {isSelfDest ? 'Waiting for recipient to scan QR…' : 'Waiting for peers to join…'}
-                </p>
-                <p className="text-xs text-muted mt-0.5">
-                  Share the link or QR code above
-                </p>
+                <span className="nt-room-eyebrow">FILE TRANSFER</span>
+                <h2 id="send-heading">Send files</h2>
+                <p>{isReady ? 'Your encrypted connection is ready.' : 'Add files now. They will send automatically when the recipient connects.'}</p>
               </div>
+              <span className="nt-file-limit-note">Up to 10 GB per file</span>
             </div>
-          )}
+            <DropZone onFiles={onFiles} className="nt-dropzone-clean" />
+            {queued.length > 0 && (
+              <p className="nt-queued-note" role="status" aria-live="polite">
+                {queued.length} file{queued.length === 1 ? '' : 's'} ready to send when the connection is secured.
+              </p>
+            )}
+          </section>
 
-          {/* Drop zone */}
-          <div
-            className="animate-slide-up"
-            style={{ animationDelay: '80ms' }}
-          >
-            <DropZone onFiles={onFiles} />
-          </div>
-
-          {queued.length > 0 && (
-            <p className="text-xs text-muted px-1 animate-fade-in" role="status" aria-live="polite">
-              {queued.length} file{queued.length > 1 ? 's' : ''} queued — will send once encryption is ready
-            </p>
-          )}
-
-          {/* Aggregate summary */}
           {state.transfers.length > 1 && <TransferSummary />}
 
-          {/* Active transfers */}
           {active.length > 0 && (
-            <section aria-labelledby="active-heading" className="space-y-2 animate-fade-in">
-              <h3 id="active-heading"
-                className="text-2xs text-muted uppercase tracking-[0.12em] font-semibold px-1">
-                Active ({active.length})
-              </h3>
+            <section className="nt-transfer-list" aria-labelledby="active-heading">
+              <div className="nt-list-heading"><h3 id="active-heading">In progress</h3><span>{active.length}</span></div>
               <div role="list" aria-label="Active transfers">
                 {active.map((t) => (
                   <TransferItem key={t.id} transfer={t}
@@ -213,86 +134,56 @@ export default function TransferPage() {
             </section>
           )}
 
-          {/* Completed transfers */}
           {completed.length > 0 && (
-            <section aria-labelledby="completed-heading" className="space-y-2 animate-fade-in">
-              <div className="flex items-center justify-between px-1">
-                <h3 id="completed-heading"
-                  className="text-2xs text-muted uppercase tracking-[0.12em] font-semibold">
-                  Completed ({completed.length})
-                </h3>
-                <button
-                  onClick={actions.clearCompleted}
-                  className="text-2xs text-muted hover:text-text transition-colors"
-                  aria-label="Clear completed transfers"
-                >
-                  Clear
-                </button>
+            <section className="nt-transfer-list" aria-labelledby="completed-heading">
+              <div className="nt-list-heading">
+                <h3 id="completed-heading">Completed</h3>
+                <div><span>{completed.length}</span><button onClick={actions.clearCompleted}>Clear</button></div>
               </div>
               <div role="list" aria-label="Completed transfers">
                 {completed.map((t) => (
-                  <TransferItem key={t.id} transfer={t}
-                    onDismiss={(id) => actions.removeTransfer(id)} />
+                  <TransferItem key={t.id} transfer={t} onDismiss={(id) => actions.removeTransfer(id)} />
                 ))}
               </div>
             </section>
           )}
 
-          {/* Empty state when connected but nothing sent yet */}
           {isReady && state.transfers.length === 0 && queued.length === 0 && (
-            <EmptyState
-              icon={<FolderOpen size={24} aria-hidden />}
-              title="Drop files to send"
-              body="Drag files onto the zone above, or click to browse. Supports any format up to 10 GB."
-            />
+            <div className="nt-ready-note" role="status">
+              <FolderOpen size={16} />
+              <span>Connected and ready. Choose files above to begin.</span>
+            </div>
           )}
 
-          {/* History */}
           {state.history.length > 0 && (
-            <div className="animate-fade-in">
-              <button
-                onClick={() => setShowHistory((v) => !v)}
-                className="flex items-center gap-2 text-xs text-muted hover:text-text transition-colors px-1"
-                aria-expanded={showHistory}
-              >
-                {showHistory ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
-                {showHistory ? 'Hide' : 'Show'} history ({state.history.length})
+            <section className="nt-history-section">
+              <button onClick={() => setShowHistory((v) => !v)} aria-expanded={showHistory}>
+                {showHistory ? 'Hide transfer history' : `View transfer history · ${state.history.length}`}
+                <ArrowUpRight size={14} />
               </button>
-              {showHistory && (
-                <div className="mt-3 animate-slide-down">
-                  <TransferHistory />
-                </div>
-              )}
-            </div>
+              {showHistory && <div className="mt-3"><TransferHistory /></div>}
+            </section>
           )}
         </div>
 
-        {/* ── Sidebar ── */}
-        <aside className="space-y-4" aria-label="Transfer details">
-          {isMulti && (
-            <div className="animate-slide-up" style={{ animationDelay: '60ms' }}>
-              <RecipientList
-                peers={peerList}
-                transfers={state.transfers}
-                peerCount={peerCount}
-                maxPeers={roomInfo?.maxPeers ?? 10}
-              />
+        <aside className="nt-room-sidebar" aria-label="Room details">
+          <section className="nt-sidebar-section">
+            <div className="nt-sidebar-heading">
+              <div><span className="nt-room-eyebrow">LIVE ROOM</span><h2><Users size={16} /> Recipients</h2></div>
+              <span className="nt-recipient-count">{peerCount} / {recipientLimit}</span>
             </div>
-          )}
-          <div className="animate-slide-up" style={{ animationDelay: '80ms' }}>
-            <SecurityPanel fingerprint={fingerprint} keyExchangeDone={keyExchangeDone} />
-          </div>
-          <div className="animate-slide-up" style={{ animationDelay: '100ms' }}>
-            <ConnectionDiagnostics pc={primaryPC} connectionStatus={connectionStatus} hasTurn={hasTurn} />
-          </div>
-          <Button variant="ghost" className="w-full" onClick={() => navigate('/')}>
-            <ArrowLeft size={14} aria-hidden />
-            End Session
-          </Button>
+            {hasPeers && <p className="nt-sidebar-description">People connected to this room.</p>}
+            <RecipientList peers={peerList} transfers={state.transfers} peerCount={peerCount} maxPeers={roomInfo?.maxPeers ?? 10} />
+          </section>
+
+          <SecurityPanel fingerprint={fingerprint} keyExchangeDone={keyExchangeDone} className="nt-security-panel" />
+          <ConnectionDiagnostics pc={primaryPC} connectionStatus={connectionStatus} hasTurn={hasTurn} />
+          <button className="nt-end-session" onClick={() => navigate('/')}>
+            <ArrowLeft size={14} /> End session
+          </button>
         </aside>
       </div>
 
-      {/* QR Modal */}
       {showQR && (
         <QRPairingModal
           url={roomUrl} roomId={roomId}
@@ -302,6 +193,6 @@ export default function TransferPage() {
           onClose={() => setShowQR(false)}
         />
       )}
-    </div>
+    </main>
   );
 }

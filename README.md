@@ -440,6 +440,7 @@ Run from the repo root:
 | `npm run build` | Production build of the frontend |
 | `npm start` | Start the backend in production mode |
 | `npm run lint` | Lint both workspaces |
+| `npm test` | Run backend room-management and API regression tests |
 | `npm run format` | Format all files with Prettier |
 
 
@@ -453,7 +454,7 @@ All endpoints are under `${VITE_API_URL}` (default `http://localhost:3001/api`).
 | `GET` | `/ice-config` | RTCConfiguration `iceServers` array (STUN + TURN if configured) |
 | `POST` | `/rooms` | Create a room. Body: `{ selfDestruct?, expiryTier?, maxPeers? }` |
 | `GET` | `/rooms/:roomId` | Room metadata (peer count, expiry, self-destruct status) |
-| `POST` | `/rooms/:roomId/done` | Mark a self-destruct room's transfer complete |
+| `POST` | `/rooms/:roomId/done` | Mark a self-destruct room complete; requires the creator-only `x-room-host-token` returned by `POST /rooms` |
 
 WebSocket signaling (`${VITE_WS_URL}`) uses a JSON envelope `{ event, data }` — see `shared/constants.js` for the full event list and `backend/src/signaling/signalingServer.js` for the handler implementation.
 

@@ -56,13 +56,14 @@ export function QRPairingModal({
 
   // ── Focus trap & keyboard handler ────────────────────────────────────────
   useEffect(() => {
+    const trigger = triggerRef.current;
     closeRef.current?.focus();
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
       // Return focus to trigger element on close
-      if (triggerRef.current?.focus) triggerRef.current.focus();
+      if (trigger?.focus) trigger.focus();
     };
   }, [onClose]);
 

@@ -53,7 +53,6 @@ import {
   encodeAck,
   encodeNack,
   CancelledError,
-  IntegrityError,
   NACK_REASON_DECRYPT_FAIL,
   NACK_REASON_SEQ_MISMATCH,
   MSG_TYPE_HEADER,
@@ -229,11 +228,6 @@ export class TransferEngine extends EventTarget {
     let lastSampleTime  = Date.now();
     let lastSampleBytes = 0;
 
-    // ACK/NACK router for this transfer
-    const ackRouter = (msg) => {
-      for (const h of this._ackHandlers) h(msg);
-    };
-
     // Register this transfer's ACK handler subscription
     const registerAckHandler = (handler) => {
       this._ackHandlers.add(handler);
@@ -278,7 +272,9 @@ export class TransferEngine extends EventTarget {
 
     } catch (err) {
       if (err instanceof CancelledError) {
-        this._sendControl(TRANSFER_EVENTS.TRANSFER_CANCEL, { id });
+        if (!signal.remoteCancelled) {
+          this._sendControl(TRANSFER_EVENTS.TRANSFER_CANCEL, { id });
+        }
         state.status = 'cancelled';
       } else {
         this._sendControl(TRANSFER_EVENTS.FILE_ERROR, { id, message: err.message });
@@ -294,37 +290,55 @@ export class TransferEngine extends EventTarget {
   // ── Transfer controls ──────────────────────────────────────────────────
 
   pause(id) {
-    const s = this._transfers.get(id);
-    if (s?.status === 'transferring') {
-      s.signal.paused = true;
-      s.status = 'paused';
+    const outbound = this._transfers.get(id);
+    if (outbound?.status === 'transferring') {
+      outbound.signal.paused = true;
+      outbound.status = 'paused';
       this._sendControl(TRANSFER_EVENTS.TRANSFER_PAUSE, { id });
-      this._emitUpdate(s);
+      this._emitUpdate(outbound);
+      return;
+    }
+
+    if (this._receiveBuffers.has(id)) {
+      this._sendControl(TRANSFER_EVENTS.TRANSFER_PAUSE, { id });
+      this._emit('transfer-paused', { id });
     }
   }
 
   resume(id) {
-    const s = this._transfers.get(id);
-    if (s?.status === 'paused') {
-      s.signal.paused = false;
-      s.status = 'transferring';
+    const outbound = this._transfers.get(id);
+    if (outbound?.status === 'paused') {
+      outbound.signal.paused = false;
+      outbound.status = 'transferring';
       this._sendControl(TRANSFER_EVENTS.TRANSFER_RESUME, { id });
-      this._emitUpdate(s);
+      this._emitUpdate(outbound);
+      return;
+    }
+
+    if (this._receiveBuffers.has(id)) {
+      this._sendControl(TRANSFER_EVENTS.TRANSFER_RESUME, { id });
+      this._emit('transfer-resumed', { id });
     }
   }
 
   cancel(id) {
-    const s = this._transfers.get(id);
-    if (s) {
-      s.signal.cancelled = true;
-      // status will update via the streaming loop's CancelledError path
+    const outbound = this._transfers.get(id);
+    if (outbound) {
+      outbound.signal.cancelled = true;
+      return;
+    }
+
+    if (this._receiveBuffers.has(id)) {
+      this._sendControl(TRANSFER_EVENTS.TRANSFER_CANCEL, { id });
+      this._cleanupReceive(id);
+      this._emit('transfer-cancelled', { id });
     }
   }
 
   // ── Inbound ────────────────────────────────────────────────────────────
 
   async _handleFileMeta(data) {
-    const { id, encryptedMeta, size } = data;
+    const { id, encryptedMeta } = data;
     const fileIndex = this._nextInboundFileIndex++;
     const fileKey   = await deriveFileKey(this._sessionKey, fileIndex);
 
@@ -362,7 +376,7 @@ export class TransferEngine extends EventTarget {
     const buf = this._receiveBuffers.get(id);
     if (!buf || !buf.decryptState) return;
 
-    const { ok, isFinal, errorMsg, duplicate } = await buf.processChunk(seq, ciphertext);
+    const { ok, errorMsg, duplicate } = await buf.processChunk(seq, ciphertext);
 
     if (!ok) {
       // NACK — sender will retransmit
@@ -484,12 +498,38 @@ export class TransferEngine extends EventTarget {
         this._handleFileComplete(payload); break;
       case TRANSFER_EVENTS.FILE_ERROR:
         this._emit('transfer-error', payload); break;
-      case TRANSFER_EVENTS.TRANSFER_CANCEL:
-        this._emit('transfer-cancelled', payload); break;
-      case TRANSFER_EVENTS.TRANSFER_PAUSE:
-        this._emit('transfer-paused', payload); break;
-      case TRANSFER_EVENTS.TRANSFER_RESUME:
-        this._emit('transfer-resumed', payload); break;
+      case TRANSFER_EVENTS.TRANSFER_CANCEL: {
+        this._cleanupReceive(payload?.id);
+        const outbound = this._transfers.get(payload?.id);
+        if (outbound) {
+          outbound.signal.cancelled = true;
+          outbound.signal.remoteCancelled = true;
+          outbound.status = 'cancelled';
+          this._emitUpdate(outbound);
+        }
+        this._emit('transfer-cancelled', payload);
+        break;
+      }
+      case TRANSFER_EVENTS.TRANSFER_PAUSE: {
+        const outbound = this._transfers.get(payload?.id);
+        if (outbound?.status === 'transferring') {
+          outbound.signal.paused = true;
+          outbound.status = 'paused';
+          this._emitUpdate(outbound);
+        }
+        this._emit('transfer-paused', payload);
+        break;
+      }
+      case TRANSFER_EVENTS.TRANSFER_RESUME: {
+        const outbound = this._transfers.get(payload?.id);
+        if (outbound?.status === 'paused') {
+          outbound.signal.paused = false;
+          outbound.status = 'transferring';
+          this._emitUpdate(outbound);
+        }
+        this._emit('transfer-resumed', payload);
+        break;
+      }
     }
   }
 

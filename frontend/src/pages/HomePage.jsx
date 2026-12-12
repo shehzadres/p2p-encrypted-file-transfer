@@ -45,7 +45,8 @@ export default function HomePage() {
         }),
       });
       if (!res.ok) throw new Error('Failed');
-      const { roomId } = await res.json();
+      const { roomId, hostToken } = await res.json();
+      if (hostToken) sessionStorage.setItem(`nexus:host-token:${roomId}`, hostToken);
       navigate(`/room/${roomId}`);
     } catch {
       setError('Could not reach the signaling server. Check your connection and try again.');

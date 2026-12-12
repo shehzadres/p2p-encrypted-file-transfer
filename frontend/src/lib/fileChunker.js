@@ -110,7 +110,6 @@ export async function streamFileEncrypted(
   // Sliding window state
   // pendingAcks: seq → { resolve, reject, retries, timer, ciphertext }
   const pendingAcks  = new Map();
-  let   windowSeq    = startSeq;   // next seq to send
   let   ackedThrough = startSeq - 1; // highest contiguously acked seq
 
   // Register ACK/NACK handler

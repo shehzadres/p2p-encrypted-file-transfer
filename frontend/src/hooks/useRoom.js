@@ -13,6 +13,7 @@ export function useRoom(roomId, role) {
   const sigRef       = useRef(null);
   const peersRef     = useRef(new Map());
   const iceConfigRef = useRef(null); // { iceServers, hasTurn } — fetched once
+  const roomInfoRef = useRef(null);
 
   const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [peerCount,        setPeerCount]        = useState(0);
@@ -21,20 +22,47 @@ export function useRoom(roomId, role) {
   const [keyExchangeDone,  setKeyExchangeDone]  = useState(false);
   const [roomInfo,         setRoomInfo]         = useState(null);
   const [hasTurn,          setHasTurn]          = useState(false);
+  const [iceConfigReadyRoomId, setIceConfigReadyRoomId] = useState(null);
 
   // Load room info + ICE config in parallel
   useEffect(() => {
     if (!roomId) return;
+    let active = true;
+    roomInfoRef.current = null;
+    iceConfigRef.current = null;
+    setIceConfigReadyRoomId(null);
+    setRoomInfo(null);
+    setHasTurn(false);
+    setConnectionStatus('connecting');
+    setPeerCount(0);
+    setPeerList([]);
+    setFingerprint(null);
+    setKeyExchangeDone(false);
     Promise.all([
       fetch(`${API_URL}/rooms/${roomId}`).then((r) => r.ok ? r.json() : null),
       fetchIceConfig(API_URL),
     ]).then(([info, ice]) => {
-      if (info) setRoomInfo(info);
-      if (ice)  {
-        iceConfigRef.current = ice;
-        setHasTurn(ice.hasTurn);
+      if (!active) return;
+      if (info) {
+        roomInfoRef.current = info;
+        setRoomInfo(info);
       }
-    }).catch(() => {});
+      iceConfigRef.current = ice;
+      setHasTurn(ice.hasTurn);
+      setIceConfigReadyRoomId(roomId);
+    }).catch(() => {
+      if (!active) return;
+      iceConfigRef.current = {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+        ],
+        hasTurn: false,
+      };
+      setHasTurn(false);
+      setIceConfigReadyRoomId(roomId);
+    });
+    return () => { active = false; };
   }, [roomId]);
 
   const syncPeers = useCallback(() => {
@@ -51,6 +79,9 @@ export function useRoom(roomId, role) {
     entry.pc?.destroy();
     peersRef.current.delete(peerId);
     actions.removePeer(peerId);
+    const nextReadyPeer = [...peersRef.current.values()].find((peer) => peer.keyDone);
+    setKeyExchangeDone(Boolean(nextReadyPeer));
+    setFingerprint(nextReadyPeer?.fingerprint ?? null);
     syncPeers();
   }, [actions, syncPeers]);
 
@@ -78,11 +109,12 @@ export function useRoom(roomId, role) {
     pc.startDiagnostics(2000);
     const engine = new TransferEngine(pc, role);
     const unsubs = [];
-    const entry  = { pc, engine, unsubs, keyDone: false };
+    const entry  = { pc, engine, unsubs, keyDone: false, fingerprint: null };
     peersRef.current.set(peerId, entry);
 
     unsubs.push(engine.on('key-exchange-complete', ({ fingerprint: fp }) => {
       entry.keyDone = true;
+      entry.fingerprint = fp ?? null;
       actions.addPeer(peerId);
       syncPeers();
       setKeyExchangeDone(true);
@@ -92,17 +124,16 @@ export function useRoom(roomId, role) {
     unsubs.push(engine.on('transfer-created', (t) => actions.addTransfer({ ...t, peerId })));
     unsubs.push(engine.on('transfer-update',   (u) => actions.updateTransfer({ ...u, peerId })));
     unsubs.push(engine.on('transfer-incoming', (i) => actions.addTransfer({ ...i, peerId, direction: 'receive' })));
-    unsubs.push(engine.on('transfer-progress', (p) => actions.updateTransfer({ ...p, peerId })));
+    unsubs.push(engine.on('transfer-progress', ({ status: _status, ...progress }) => actions.updateTransfer({ ...progress, peerId })));
 
     unsubs.push(engine.on('transfer-complete', ({ id }) => {
       actions.updateTransfer({ id, status: 'complete', percent: 100, speed: 0, eta: 0 });
-      if (role === 'sender' && roomInfo?.selfDestruct) {
-        fetch(`${API_URL}/rooms/${roomId}/done`, { method: 'POST' }).catch(() => {});
-      }
     }));
 
-    unsubs.push(engine.on('transfer-error',     ({ id }) => actions.updateTransfer({ id, status: 'error' })));
-    unsubs.push(engine.on('transfer-cancelled', ({ id }) => actions.updateTransfer({ id, status: 'cancelled' })));
+    unsubs.push(engine.on('transfer-error',     ({ id }) => actions.updateTransfer({ id, status: 'error', speed: 0 })));
+    unsubs.push(engine.on('transfer-cancelled', ({ id }) => actions.updateTransfer({ id, status: 'cancelled', speed: 0, eta: 0 })));
+    unsubs.push(engine.on('transfer-paused',    ({ id }) => actions.updateTransfer({ id, status: 'paused', speed: 0 })));
+    unsubs.push(engine.on('transfer-resumed',   ({ id }) => actions.updateTransfer({ id, status: 'transferring' })));
 
     // Connection recovery events
     unsubs.push(pc.on('relay-escalated', () => {
@@ -121,13 +152,14 @@ export function useRoom(roomId, role) {
     // which subscribes to this PeerConnection instance itself — no relay needed here.
 
     syncPeers();
-  }, [roomId, role, actions, removePeer, syncPeers, roomInfo]);
+  }, [roomId, role, actions, removePeer, syncPeers]);
 
   // ── Signaling lifecycle ────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!roomId) return;
+    if (!roomId || iceConfigReadyRoomId !== roomId) return;
 
+    const peers = peersRef.current;
     const sig = new SignalingClient();
     sigRef.current = sig;
     const unsubs = [];
@@ -159,7 +191,10 @@ export function useRoom(roomId, role) {
     const setErr = (msg) => { setConnectionStatus('error'); actions.setConnectionStatus('error'); actions.setError(msg); };
     unsubs.push(sig.on(SIGNALING_EVENTS.ROOM_NOT_FOUND, () => setErr('Room not found')));
     unsubs.push(sig.on(SIGNALING_EVENTS.ROOM_FULL,      () => setErr('Room is full')));
-    unsubs.push(sig.on(SIGNALING_EVENTS.ROOM_EXPIRED,   () => setErr('This link has expired')));
+    unsubs.push(sig.on(SIGNALING_EVENTS.ROOM_EXPIRED, () => {
+      sessionStorage.removeItem(`nexus:host-token:${roomId}`);
+      setErr('This link has expired');
+    }));
     unsubs.push(sig.on(SIGNALING_EVENTS.ERROR,   (d) => console.warn('[Signaling]', d)));
     unsubs.push(sig.on('disconnected',  () => setConnectionStatus('connecting')));
     unsubs.push(sig.on('reconnecting',  () => setConnectionStatus('connecting')));
@@ -172,28 +207,42 @@ export function useRoom(roomId, role) {
       sig.leaveRoom();
       sig.destroy();
       sigRef.current = null;
-      for (const entry of peersRef.current.values()) {
+      for (const entry of peers.values()) {
         entry.unsubs.forEach((u) => u());
         entry.engine?.destroy();
         entry.pc?.destroy();
       }
-      peersRef.current.clear();
+      peers.clear();
       actions.reset();
     };
-  }, [roomId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [roomId, iceConfigReadyRoomId, actions, addPeer, removePeer]);
 
   const sendFiles = useCallback(async (files) => {
     const fileArray = Array.from(files);
     const allIds = [];
-    for (const [peerId, { engine }] of peersRef.current) {
+    for (const [, { engine }] of peersRef.current) {
       if (!engine?._keyExchangeDone) continue;
       try {
         const ids = await engine.sendFiles(fileArray);
         allIds.push(...ids);
+
+        if (role === 'sender' && ids.length > 0) {
+          const info = roomInfoRef.current ?? await fetch(`${API_URL}/rooms/${roomId}`)
+            .then((response) => response.ok ? response.json() : null)
+            .catch(() => null);
+          const hostToken = sessionStorage.getItem(`nexus:host-token:${roomId}`);
+          if (info?.selfDestruct && hostToken && ids.every((id) => engine._transfers.get(id)?.status === 'complete')) {
+            const response = await fetch(`${API_URL}/rooms/${roomId}/done`, {
+              method: 'POST',
+              headers: { 'x-room-host-token': hostToken },
+            });
+            if (response.ok) sessionStorage.removeItem(`nexus:host-token:${roomId}`);
+          }
+        }
       } catch (err) { console.error('[useRoom] sendFiles error:', err); }
     }
     return allIds;
-  }, [actions]);
+  }, [role, roomId]);
 
   const pauseTransfer  = useCallback((id) => { for (const { engine } of peersRef.current.values()) engine?.pause(id);  }, []);
   const resumeTransfer = useCallback((id) => { for (const { engine } of peersRef.current.values()) engine?.resume(id); }, []);

@@ -33,6 +33,7 @@ export class RoomManager {
     const id = nanoid(ROOM_CONFIG.ROOM_ID_LENGTH);
     const room = {
       id,
+      hostToken:    selfDestruct ? nanoid(32) : null,
       hostId:       null,
       peers:        new Map(),   // peerId → PeerInfo
       createdAt:    Date.now(),
@@ -55,8 +56,8 @@ export class RoomManager {
     const room = this.getRoom(roomId);
     if (!room)                              return { error: 'ROOM_NOT_FOUND' };
     if (this._isExpired(room))              { this._destroyRoom(roomId); return { error: 'ROOM_NOT_FOUND' }; }
-    if (room.peers.size >= room.maxPeers)   return { error: 'ROOM_FULL' };
     if (room.selfDestruct && room.transferDone) return { error: 'ROOM_EXPIRED' };
+    if (room.peers.size >= room.maxPeers)   return { error: 'ROOM_FULL' };
 
     const isHost = room.peers.size === 0;
     if (isHost) room.hostId = peerId;

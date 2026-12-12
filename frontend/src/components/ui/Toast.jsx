@@ -41,7 +41,7 @@ function Toast({ notification: n, index, onDismiss }) {
   useEffect(() => {
     timerRef.current = setTimeout(onDismiss, ttl);
     return () => clearTimeout(timerRef.current);
-  }, [n.id]);
+  }, [n.id, onDismiss, ttl]);
 
   return (
     <div

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Activity, ChevronDown, ChevronUp, Wifi, Clock, Shield, AlertTriangle, RotateCcw } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, Wifi, Clock, Shield, AlertTriangle } from 'lucide-react';
 import { useConnectionDiagnostics } from '@/hooks/useConnectionDiagnostics';
 import { formatBytes, formatSpeed, cn } from '@/lib/utils';
 import { classifyRTT, classifyLoss } from '@/lib/browserCompat';

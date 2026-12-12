@@ -1,4 +1,4 @@
-import { createContext, useContext, useReducer, useCallback, useRef } from 'react';
+import { createContext, useContext, useReducer, useRef } from 'react';
 
 // ── Types (JSDoc) ──────────────────────────────────────────────────────────
 /**
@@ -120,6 +120,48 @@ function reducer(state, action) {
       // Track peak speed
       let sessionStats = state.sessionStats;
 
+      // The sender engine emits its initial queued update before sendFiles resolves.
+      // Upsert here so fast transfers cannot finish before their UI row exists.
+      if (!state.transfers.some((t) => t.id === id)) {
+        const created = {
+          percent: 0,
+          speed: patch.speed ?? 0,
+          peakSpeed: patch.speed ?? 0,
+          eta: Infinity,
+          startedAt: 0,
+          completedAt: 0,
+          errorMessage: null,
+          sent: 0,
+          stalled: false,
+          peerId: '',
+          id,
+          ...patch,
+        };
+
+        if (created.status === 'transferring' && created.startedAt === 0) {
+          created.startedAt = Date.now();
+        }
+        if (created.status === 'complete' && created.completedAt === 0) {
+          created.completedAt = Date.now();
+          sessionStats = {
+            ...sessionStats,
+            filesCompleted: sessionStats.filesCompleted + 1,
+            totalBytesSent: created.direction === 'send'
+              ? sessionStats.totalBytesSent + created.size
+              : sessionStats.totalBytesSent,
+            totalBytesReceived: created.direction === 'receive'
+              ? sessionStats.totalBytesReceived + created.size
+              : sessionStats.totalBytesReceived,
+          };
+        }
+        if ((created.status === 'error' || created.status === 'cancelled') && created.completedAt === 0) {
+          created.completedAt = Date.now();
+          sessionStats = { ...sessionStats, filesFailed: sessionStats.filesFailed + 1 };
+        }
+
+        return { ...state, transfers: [...state.transfers, created], sessionStats };
+      }
+
       const updated = state.transfers.map((t) => {
         if (t.id !== id) return t;
         const merged = { ...t, ...patch };
@@ -234,65 +276,30 @@ const AppContext = createContext(null);
 export function AppProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
 
-  // Stall timer: tracks last-seen non-zero speed per transfer
-  const stallTimers = useRef(new Map()); // id → { lastSpeed, timer }
-
-  const actions = {
-    setConnectionStatus: useCallback((s) =>
-      dispatch({ type: 'SET_CONNECTION_STATUS', payload: s }), []),
-
-    setRoom: useCallback((roomId, peerId) =>
-      dispatch({ type: 'SET_ROOM', payload: { roomId, peerId } }), []),
-
-    addPeer: useCallback((p) =>
-      dispatch({ type: 'ADD_PEER', payload: p }), []),
-
-    removePeer: useCallback((p) =>
-      dispatch({ type: 'REMOVE_PEER', payload: p }), []),
-
-    clearPeers: useCallback(() => dispatch({ type: 'CLEAR_PEERS' }), []),
-
-    addTransfer: useCallback((t) =>
-      dispatch({ type: 'ADD_TRANSFER', payload: t }), []),
-
-    updateTransfer: useCallback((update) => {
-      dispatch({ type: 'UPDATE_TRANSFER', payload: update });
-    }, []),
-
-    removeTransfer: useCallback((id) =>
-      dispatch({ type: 'REMOVE_TRANSFER', payload: id }), []),
-
-    clearCompleted: useCallback(() =>
-      dispatch({ type: 'CLEAR_COMPLETED' }), []),
-
-    clearHistory: useCallback(() =>
-      dispatch({ type: 'CLEAR_HISTORY' }), []),
-
-    // Notifications
-    notify: useCallback((n) =>
-      dispatch({ type: 'ADD_NOTIFICATION', payload: n }), []),
-
-    dismissNotification: useCallback((id) =>
-      dispatch({ type: 'DISMISS_NOTIFICATION', payload: id }), []),
-
-    markAllRead: useCallback(() =>
-      dispatch({ type: 'MARK_ALL_READ' }), []),
-
-    clearNotifications: useCallback(() =>
-      dispatch({ type: 'CLEAR_NOTIFICATIONS' }), []),
-
-    setError: useCallback((e) =>
-      dispatch({ type: 'SET_ERROR', payload: e }), []),
-
-    clearError: useCallback(() =>
-      dispatch({ type: 'CLEAR_ERROR' }), []),
-
-    reset: useCallback(() =>
-      dispatch({ type: 'RESET' }), []),
-
-    // No-op stub consumed by useRoom (peer stats go to diagnostics, not store)
-    setPeerStats: useCallback(() => {}, []),
-  };
+  const actionsRef = useRef(null);
+  if (!actionsRef.current) {
+    actionsRef.current = {
+      setConnectionStatus: (s) => dispatch({ type: 'SET_CONNECTION_STATUS', payload: s }),
+      setRoom: (roomId, peerId) => dispatch({ type: 'SET_ROOM', payload: { roomId, peerId } }),
+      addPeer: (p) => dispatch({ type: 'ADD_PEER', payload: p }),
+      removePeer: (p) => dispatch({ type: 'REMOVE_PEER', payload: p }),
+      clearPeers: () => dispatch({ type: 'CLEAR_PEERS' }),
+      addTransfer: (t) => dispatch({ type: 'ADD_TRANSFER', payload: t }),
+      updateTransfer: (update) => dispatch({ type: 'UPDATE_TRANSFER', payload: update }),
+      removeTransfer: (id) => dispatch({ type: 'REMOVE_TRANSFER', payload: id }),
+      clearCompleted: () => dispatch({ type: 'CLEAR_COMPLETED' }),
+      clearHistory: () => dispatch({ type: 'CLEAR_HISTORY' }),
+      notify: (n) => dispatch({ type: 'ADD_NOTIFICATION', payload: n }),
+      dismissNotification: (id) => dispatch({ type: 'DISMISS_NOTIFICATION', payload: id }),
+      markAllRead: () => dispatch({ type: 'MARK_ALL_READ' }),
+      clearNotifications: () => dispatch({ type: 'CLEAR_NOTIFICATIONS' }),
+      setError: (e) => dispatch({ type: 'SET_ERROR', payload: e }),
+      clearError: () => dispatch({ type: 'CLEAR_ERROR' }),
+      reset: () => dispatch({ type: 'RESET' }),
+      setPeerStats: () => {},
+    };
+  }
+  const actions = actionsRef.current;
 
   return (
     <AppContext.Provider value={{ state, actions }}>

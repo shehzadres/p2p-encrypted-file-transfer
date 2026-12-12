@@ -20,7 +20,7 @@ export default function NotFoundPage() {
         <p className="text-7xl font-semibold text-aurora font-mono mb-4 tabular tracking-tighter">404</p>
         <h1 className="text-xl font-semibold text-bright mb-2 tracking-tight">Page not found</h1>
         <p className="text-muted text-sm mb-8 leading-relaxed">
-          The page you're looking for doesn't exist or may have been moved.
+          The page you&apos;re looking for doesn&apos;t exist or may have been moved.
         </p>
         <Button size="lg" onClick={() => navigate('/')}>
           <ArrowLeft size={15} aria-hidden />

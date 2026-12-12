@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Download, ArrowLeft, Wifi, ShieldCheck, ChevronDown, ChevronUp, Lock } from 'lucide-react';
+import { Download, ArrowLeft, Wifi, ShieldCheck, ChevronDown, ChevronUp, Lock, FolderOpen } from 'lucide-react';
+import { setReceiveDirectoryHandle } from '@/lib/receiveStorage.js';
 import { ConnectionStepper } from '@/components/transfer/ConnectionStepper';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -19,6 +20,22 @@ export default function ReceivePage() {
   const navigate           = useNavigate();
   const { state, actions } = useAppStore();
   const [showHistory, setShowHistory] = useState(false);
+  const [saveFolderName, setSaveFolderName] = useState('');
+  const [saveFolderError, setSaveFolderError] = useState('');
+  const supportsFolderSave = typeof window !== 'undefined' && 'showDirectoryPicker' in window;
+
+  useEffect(() => () => setReceiveDirectoryHandle(null), []);
+
+  async function chooseSaveFolder() {
+    try {
+      const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      setReceiveDirectoryHandle(handle);
+      setSaveFolderName(handle.name || 'Selected folder');
+      setSaveFolderError('');
+    } catch (error) {
+      if (error.name !== 'AbortError') setSaveFolderError('Could not access the selected folder. Check browser permissions and try again.');
+    }
+  }
 
   const {
     connectionStatus, peerCount, fingerprint, keyExchangeDone,
@@ -77,6 +94,23 @@ export default function ReceivePage() {
           <p className="text-muted text-xs font-mono">{roomId}</p>
         </div>
       </header>
+
+      <section className="card mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3" aria-label="Download destination">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-text">Choose where received files are saved</p>
+          <p className="text-xs text-muted mt-1">
+            {saveFolderName
+              ? `Files and folder uploads will be saved inside ${saveFolderName}, preserving subfolders.`
+              : 'Choose a folder before receiving large files (over 500 MB) or to keep uploaded folder structure.'}
+          </p>
+          {saveFolderError && <p className="text-xs text-danger mt-1" role="alert">{saveFolderError}</p>}
+        </div>
+        <Button variant="outline" size="md" onClick={chooseSaveFolder} disabled={!supportsFolderSave}>
+          <FolderOpen size={14} aria-hidden />
+          {saveFolderName ? 'Change save folder' : 'Choose save folder'}
+        </Button>
+        {!supportsFolderSave && <p className="text-xs text-warning">Folder saving requires a Chromium-based browser such as Chrome or Edge.</p>}
+      </section>
 
       <ConnectionStepper
         className="mb-6 animate-fade-in"

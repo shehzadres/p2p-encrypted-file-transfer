@@ -32,7 +32,7 @@
  */
 
 import { nanoid } from 'nanoid';
-import { TRANSFER_EVENTS } from '@shared/constants';
+import { TRANSFER_EVENTS, CHUNK_CONFIG } from '@shared/constants';
 import {
   generateKeyPair,
   deriveSharedKeySender,
@@ -62,6 +62,7 @@ import {
   MSG_TYPE_CONTROL,
   adaptiveChunkSize,
 } from './fileChunker';
+import { assertReceiveDestination } from './receiveStorage.js';
 
 export class TransferEngine extends EventTarget {
   constructor(peerConn, role) {
@@ -205,6 +206,7 @@ export class TransferEngine extends EventTarget {
       name: file.name, size: file.size,
       type: file.type || 'application/octet-stream',
       lastModified: file.lastModified, fileIndex,
+      relativePath: file.webkitRelativePath || file.name,
       chunkSize: adaptiveChunkSize(file.size),
     };
     const encMeta = await encryptMetadata(this._sessionKey, metaPlain, id);
@@ -213,7 +215,7 @@ export class TransferEngine extends EventTarget {
     });
 
     try {
-      await this._waitForEvent(`meta-ack:${id}`, 15_000);
+      await this._waitForEvent(`meta-ack:${id}`, 15_000, `meta-error:${id}`);
     } catch {
       state.status = 'error';
       this._emitUpdate(state);
@@ -351,6 +353,17 @@ export class TransferEngine extends EventTarget {
       return;
     }
 
+    try {
+      assertReceiveDestination(meta, CHUNK_CONFIG.LARGE_FILE_THRESHOLD);
+    } catch (error) {
+      zeroKey(fileKey);
+      const failure = { id, name: meta.name, size: meta.size, type: meta.type, message: error.message };
+      this._sendControl(TRANSFER_EVENTS.FILE_ERROR, failure);
+      this._emit('transfer-incoming', { ...failure, status: 'error', percent: 0, direction: 'receive' });
+      this._emit('transfer-error', failure);
+      return;
+    }
+
     const buf = new ReceiveBuffer(meta, fileKey, (frame) => this._pc.send(frame));
     this._receiveBuffers.set(id, buf);
 
@@ -376,9 +389,16 @@ export class TransferEngine extends EventTarget {
     const buf = this._receiveBuffers.get(id);
     if (!buf || !buf.decryptState) return;
 
-    const { ok, errorMsg, duplicate } = await buf.processChunk(seq, ciphertext);
+    const { ok, errorMsg, duplicate, storageError } = await buf.processChunk(seq, ciphertext);
 
     if (!ok) {
+      if (storageError) {
+        const failure = { id, name: buf.meta.name, size: buf.meta.size, type: buf.meta.type, message: errorMsg };
+        this._sendControl(TRANSFER_EVENTS.FILE_ERROR, failure);
+        this._emit('transfer-error', failure);
+        this._cleanupReceive(id);
+        return;
+      }
       // NACK — sender will retransmit
       const reason = errorMsg?.includes('Expected seq')
         ? NACK_REASON_SEQ_MISMATCH
@@ -497,7 +517,9 @@ export class TransferEngine extends EventTarget {
       case TRANSFER_EVENTS.FILE_COMPLETE:
         this._handleFileComplete(payload); break;
       case TRANSFER_EVENTS.FILE_ERROR:
-        this._emit('transfer-error', payload); break;
+        this.dispatchEvent(new CustomEvent(`meta-error:${payload?.id}`, { detail: payload }));
+        this._emit('transfer-error', payload);
+        break;
       case TRANSFER_EVENTS.TRANSFER_CANCEL: {
         this._cleanupReceive(payload?.id);
         const outbound = this._transfers.get(payload?.id);
@@ -554,11 +576,18 @@ export class TransferEngine extends EventTarget {
     });
   }
 
-  _waitForEvent(type, ms) {
+  _waitForEvent(type, ms, rejectType = null) {
     return new Promise((resolve, reject) => {
-      const cb    = () => { clearTimeout(t); this.removeEventListener(type, cb); resolve(); };
-      const t     = setTimeout(() => { this.removeEventListener(type, cb); reject(new Error(`Timeout: ${type}`)); }, ms);
-      this.addEventListener(type, cb);
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.removeEventListener(type, onSuccess);
+        if (rejectType) this.removeEventListener(rejectType, onFailure);
+      };
+      const onSuccess = (event) => { cleanup(); resolve(event.detail); };
+      const onFailure = (event) => { cleanup(); reject(new Error(event.detail?.message || 'The receiver rejected this file.')); };
+      const timer = setTimeout(() => { cleanup(); reject(new Error(`Timeout: ${type}`)); }, ms);
+      this.addEventListener(type, onSuccess);
+      if (rejectType) this.addEventListener(rejectType, onFailure);
     });
   }
 

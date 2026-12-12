@@ -32,7 +32,7 @@ export function useDropZone({ onFiles, disabled = false } = {}) {
 
   const onDragLeave = useCallback((e) => {
     e.preventDefault();
-    dragCounter.current--;
+    dragCounter.current = Math.max(0, dragCounter.current - 1);
     if (dragCounter.current === 0) setIsDragging(false);
   }, []);
 
@@ -73,14 +73,22 @@ export function useDropZone({ onFiles, disabled = false } = {}) {
 /**
  * Recursively collect all File objects from a FileSystemEntry.
  */
-async function collectFiles(entry, results) {
+async function collectFiles(entry, results, parentPath = '') {
   if (entry.isFile) {
     const file = await readFile(entry);
-    results.push(file);
+    const relativePath = `${parentPath}${file.name}`;
+    try {
+      Object.defineProperty(file, 'webkitRelativePath', { value: relativePath, configurable: true });
+      results.push(file);
+    } catch {
+      const wrapped = new File([file], file.name, { type: file.type, lastModified: file.lastModified });
+      Object.defineProperty(wrapped, 'webkitRelativePath', { value: relativePath });
+      results.push(wrapped);
+    }
   } else if (entry.isDirectory) {
     const reader = entry.createReader();
     const entries = await readAllEntries(reader);
-    await Promise.all(entries.map((e) => collectFiles(e, results)));
+    await Promise.all(entries.map((e) => collectFiles(e, results, `${parentPath}${entry.name}/`)));
   }
 }
 

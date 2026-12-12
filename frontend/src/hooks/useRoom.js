@@ -130,7 +130,7 @@ export function useRoom(roomId, role) {
       actions.updateTransfer({ id, status: 'complete', percent: 100, speed: 0, eta: 0 });
     }));
 
-    unsubs.push(engine.on('transfer-error',     ({ id }) => actions.updateTransfer({ id, status: 'error', speed: 0 })));
+    unsubs.push(engine.on('transfer-error', ({ id, message }) => actions.updateTransfer({ id, status: 'error', speed: 0, errorMessage: message })));
     unsubs.push(engine.on('transfer-cancelled', ({ id }) => actions.updateTransfer({ id, status: 'cancelled', speed: 0, eta: 0 })));
     unsubs.push(engine.on('transfer-paused',    ({ id }) => actions.updateTransfer({ id, status: 'paused', speed: 0 })));
     unsubs.push(engine.on('transfer-resumed',   ({ id }) => actions.updateTransfer({ id, status: 'transferring' })));

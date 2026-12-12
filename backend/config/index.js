@@ -14,10 +14,12 @@ export const config = {
 
   // TURN configuration
   turn: {
-    url:        process.env.TURN_URL        || '',
-    username:   process.env.TURN_USERNAME   || '',
-    credential: process.env.TURN_CREDENTIAL || '',
-    secret:     process.env.TURN_SECRET     || '',       // for HMAC auth
-    ttlSeconds: parseInt(process.env.TURN_TTL_SECONDS || '86400', 10),
+    url:                 process.env.TURN_URL        || '',
+    username:            process.env.TURN_USERNAME   || '',
+    credential:          process.env.TURN_CREDENTIAL || '',
+    secret:              process.env.TURN_SECRET     || '',
+    ttlSeconds:          parseInt(process.env.TURN_TTL_SECONDS || '43200', 10),
+    cloudflareKeyId:     process.env.TURN_KEY_ID     || '',
+    cloudflareApiToken:  process.env.TURN_KEY_API_TOKEN || '',
   },
 };

@@ -414,7 +414,9 @@ If all of the above work, the project has been configured correctly.
 | `TURN_URL` | _(empty)_ | e.g. `turn:turn.example.com:3478` — leave empty to run STUN-only |
 | `TURN_USERNAME` / `TURN_CREDENTIAL` | _(empty)_ | Static TURN credentials (use **either** this pair **or** `TURN_SECRET`) |
 | `TURN_SECRET` | _(empty)_ | Shared secret for HMAC time-limited TURN credentials (coturn-compatible, RFC 5766) — preferred over static credentials |
-| `TURN_TTL_SECONDS` | `86400` | How long HMAC TURN credentials remain valid |
+| `TURN_TTL_SECONDS` | `43200` | Lifetime for generated TURN credentials (Cloudflare supports up to 48 hours) |
+| `TURN_KEY_ID` | _(empty)_ | Cloudflare Realtime TURN key ID (`uid`) |
+| `TURN_KEY_API_TOKEN` | _(empty)_ | Cloudflare TURN key secret; keep server-side only |
 
 ### Frontend (`frontend/.env`)
 
@@ -472,7 +474,7 @@ Requires WebRTC DataChannels, WebAssembly (for libsodium), Web Crypto, and `Blob
 
 The app runs a capability check (`frontend/src/lib/browserCompat.js`) on startup and shows a clear error screen listing exactly which API is missing if the browser doesn't qualify, rather than failing silently or partially.
 
-Large-file disk streaming (files >500 MB) additionally uses the File System Access API (`showSaveFilePicker`), currently Chromium-only; other browsers automatically fall back to in-memory assembly for those files.
+Large-file disk streaming (files >500 MB) uses the File System Access API and requires the receiver to choose a destination folder before the transfer. This is currently supported in Chromium-based browsers such as Chrome and Edge. The app refuses to silently buffer files larger than 500 MB in RAM. Choosing a destination folder also preserves the relative directory structure for folder uploads.
 
 ## Roadmap
 

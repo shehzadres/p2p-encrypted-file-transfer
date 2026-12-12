@@ -17,11 +17,11 @@
  *   - Pause: sender stops advancing; outstanding ACKs still processed
  *   - Resume from offset: sender re-inits secretstream from pause point,
  *     sends new HEADER, receiver re-inits decrypt stream
- *   - Large file (>1 GB): streaming Blob write via WritableStream to avoid
- *     holding entire file in RAM; falls back to chunk accumulation
+ *   - Files >500 MB: stream directly to a user-selected directory handle;
+ *     never fall back to unbounded in-memory accumulation.
  */
 
-import { CHUNK_CONFIG } from '@shared/constants';
+import { CHUNK_CONFIG } from '../../../shared/constants.js';
 import {
   initEncryptStream,
   encryptStreamChunk,
@@ -30,8 +30,8 @@ import {
   createHashState,
   updateHashState,
   finaliseHash,
-} from './crypto';
-
+} from './crypto.js';
+import { getReceiveDirectoryHandle, createNestedFileWriter } from './receiveStorage.js';
 // ── Frame type tags ────────────────────────────────────────────────────────
 export const MSG_TYPE_CONTROL = 0x00;
 export const MSG_TYPE_HEADER  = 0x01;
@@ -307,8 +307,12 @@ export class ReceiveBuffer {
     this.expectedSeq  += 1;
     if (isFinal) this._streamFinalReceived = true;
 
-    // Store chunk
-    await this._storeChunk(plaintext);
+    // Store chunk. Never fall back to unbounded RAM for large files.
+    try {
+      await this._storeChunk(plaintext);
+    } catch (err) {
+      return { ok: false, errorMsg: err.message, storageError: true };
+    }
 
     // Update speed EMA
     const now   = Date.now();
@@ -326,31 +330,16 @@ export class ReceiveBuffer {
   }
 
   async _storeChunk(plain) {
-    if (this._isLarge && typeof showSaveFilePicker === 'function') {
-      // Large file: stream to disk via File System Access API
-      if (!this._fileHandle) {
-        try {
-          this._fileHandle = await showSaveFilePicker({
-            suggestedName: this.meta.name,
-            types: [{
-              description: 'File',
-              accept: { [this.meta.type || 'application/octet-stream']: [] },
-            }],
-          });
-          this._writer = await this._fileHandle.createWritable();
-        } catch {
-          // User cancelled picker or API unavailable — fall back to memory
-          this._isLarge = false;
-          this._writer  = null;
-        }
-      }
-      if (this._writer) {
-        // Serialize writes to avoid interleaving
-        this._writeQueue = this._writeQueue.then(() => this._writer.write(plain));
-        return;
-      }
+    if (getReceiveDirectoryHandle()) {
+      if (!this._writer) this._writer = await createNestedFileWriter(this.meta);
+      this._writeQueue = this._writeQueue.then(() => this._writer.write(plain));
+      return;
     }
-    // Memory accumulation (small files or fallback)
+
+    if (this._isLarge) {
+      throw new Error('Choose a save folder on the receiving device before accepting files larger than 500 MB.');
+    }
+
     this._chunks.push(plain);
   }
 

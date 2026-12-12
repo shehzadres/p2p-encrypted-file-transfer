@@ -241,9 +241,19 @@ TURN_TTL_SECONDS=86400
 
 The backend's `/api/ice-config` endpoint generates fresh HMAC-SHA1 time-limited credentials per request using this shared secret — no long-lived TURN password is ever exposed to clients.
 
-### Managed alternative
+### Managed alternative: Cloudflare Realtime TURN
 
-Any RFC 5766-compatible TURN provider works. Set `TURN_URL`, `TURN_USERNAME`, and `TURN_CREDENTIAL` instead of `TURN_SECRET` if the provider gives you static credentials rather than a shared secret.
+Cloudflare issues short-lived ICE credentials from a TURN key. Create a key in **Cloudflare Dashboard → Realtime → TURN Server**, then store its `uid` and `secret` on the Railway backend only:
+
+```
+TURN_KEY_ID=<Cloudflare TURN key uid>
+TURN_KEY_API_TOKEN=<Cloudflare TURN key secret>
+TURN_TTL_SECONDS=43200
+```
+
+The backend calls Cloudflare's `generate-ice-servers` API and returns only expiring ICE credentials to browsers. The long-lived key never enters the frontend bundle. The API endpoint is rate-limited. Do not commit these values or paste them into public issues. Cloudflare documents a 48-hour maximum credential TTL and TURN over UDP/TCP/TLS on ports 3478, 5349, 443 and 80. See https://developers.cloudflare.com/realtime/turn/generate-credentials/.
+
+For a provider with static credentials, set `TURN_URL`, `TURN_USERNAME`, and `TURN_CREDENTIAL`. For coturn with shared-secret authentication, use `TURN_URL` and `TURN_SECRET`.
 
 ---
 
@@ -252,7 +262,7 @@ Any RFC 5766-compatible TURN provider works. Set `TURN_URL`, `TURN_USERNAME`, an
 - [ ] `NODE_ENV=production` set on the backend
 - [ ] `CORS_ORIGIN` matches the exact frontend origin (scheme + host, no trailing slash)
 - [ ] Both frontend and backend served over HTTPS/WSS — WebRTC and Web Crypto require a secure context
-- [ ] TURN configured (`TURN_URL` + either `TURN_SECRET` or `TURN_USERNAME`/`TURN_CREDENTIAL`) for reliable connectivity across all network types
+- [ ] TURN configured (`TURN_KEY_ID` + `TURN_KEY_API_TOKEN` for Cloudflare, or `TURN_URL` with coturn/static credentials) and relay-only ICE gathering verified on an external network
 - [ ] `frontend/.env` points `VITE_API_URL`/`VITE_WS_URL` at the real backend domain, not localhost
 - [ ] Backend process has a restart policy (systemd `Restart=on-failure`, Docker `restart: unless-stopped`, or platform-equivalent) — the app already handles `SIGTERM`/`SIGINT` gracefully and has `uncaughtException`/`unhandledRejection` safety nets, but a process manager should still restart it after a hard crash
 - [ ] Reverse proxy (if used) passes through WebSocket upgrade headers correctly — see nginx config below

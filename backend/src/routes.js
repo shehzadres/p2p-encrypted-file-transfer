@@ -25,33 +25,59 @@ const ROOM_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
  *
  * Always includes public STUN servers as fallback.
  */
-function buildIceServers() {
+let cloudflareIceCache = null;
+
+async function buildIceServers(turnConfig = config.turn, fetchImpl = fetch) {
+  if (turnConfig.cloudflareKeyId && turnConfig.cloudflareApiToken) {
+    if (cloudflareIceCache && cloudflareIceCache.expiresAt > Date.now() + 60_000) {
+      return cloudflareIceCache.iceServers;
+    }
+
+    const ttl = Math.min(172_800, Math.max(3_600, Number(turnConfig.ttlSeconds) || 43_200));
+    const response = await fetchImpl(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(turnConfig.cloudflareKeyId)}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${turnConfig.cloudflareApiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ttl }),
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+
+    if (!response.ok) throw new Error(`Cloudflare TURN credential request failed (${response.status})`);
+    const payload = await response.json();
+    const iceServers = payload?.iceServers;
+    if (!Array.isArray(iceServers) || !iceServers.some((server) =>
+      (Array.isArray(server.urls) ? server.urls : [server.urls]).some((url) => String(url).startsWith('turn'))
+    )) {
+      throw new Error('Cloudflare returned no usable TURN servers');
+    }
+
+    cloudflareIceCache = { iceServers, expiresAt: Date.now() + Math.min(ttl * 1000 - 60_000, 10 * 60_000) };
+    return iceServers;
+  }
+
   const servers = [
-    { urls: 'stun:stun.l.google.com:19302'  },
+    { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
   ];
-
-  const { url, username, credential, secret, ttlSeconds } = config.turn;
+  const { url, username, credential, secret, ttlSeconds } = turnConfig;
   if (!url) return servers;
 
   if (secret) {
-    // HMAC-SHA1 time-limited credentials (coturn / RFC 5766)
-    const expiry   = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const expiry = Math.floor(Date.now() / 1000) + ttlSeconds;
     const turnUser = `${expiry}:nexus`;
-    const hmac     = crypto.createHmac('sha1', secret);
+    const hmac = crypto.createHmac('sha1', secret);
     hmac.update(turnUser);
     const turnCred = hmac.digest('base64');
-
-    servers.push(
-      { urls: url,                            username: turnUser, credential: turnCred },
-      { urls: url.replace('turn:', 'turns:'), username: turnUser, credential: turnCred },
-    );
+    servers.push({ urls: url, username: turnUser, credential: turnCred });
+    if (url.startsWith('turn:')) servers.push({ urls: url.replace(/^turn:/, 'turns:'), username: turnUser, credential: turnCred });
   } else if (username && credential) {
-    // Static credentials
-    servers.push(
-      { urls: url,                            username, credential },
-      { urls: url.replace('turn:', 'turns:'), username, credential },
-    );
+    servers.push({ urls: url, username, credential });
+    if (url.startsWith('turn:')) servers.push({ urls: url.replace(/^turn:/, 'turns:'), username, credential });
   }
 
   return servers;
@@ -81,7 +107,7 @@ function sanitizeCreateRoomBody(body) {
   return { selfDestruct, expiryTier, maxPeers };
 }
 
-export function createRoutes(rooms) {
+export function createRoutes(rooms, { turnConfig = config.turn, fetchImpl = fetch } = {}) {
   const router = Router();
 
   // ── Health ──────────────────────────────────────────────────────────────
@@ -90,23 +116,25 @@ export function createRoutes(rooms) {
       status:    'ok',
       timestamp: new Date().toISOString(),
       turn:      Boolean(
-        config.turn.url &&
-        (config.turn.secret || (config.turn.username && config.turn.credential))
+        (turnConfig.cloudflareKeyId && turnConfig.cloudflareApiToken) ||
+        (turnConfig.url && (turnConfig.secret || (turnConfig.username && turnConfig.credential)))
       ),
       ...rooms.stats(),
     });
   });
 
   // ── ICE config (served to clients so credentials never ship in frontend) ──
-  router.get('/ice-config', (_req, res) => {
-    const iceServers = buildIceServers();
-    const hasTurn    = iceServers.some((s) => s.urls?.toString().startsWith('turn'));
-
-    res.json({
-      iceServers,
-      hasTurn,
-      expiresIn: config.turn.secret ? config.turn.ttlSeconds : null,
-    });
+  router.get('/ice-config', async (_req, res) => {
+    try {
+      const iceServers = await buildIceServers(turnConfig, fetchImpl);
+      const hasTurn = iceServers.some((server) =>
+        (Array.isArray(server.urls) ? server.urls : [server.urls]).some((url) => String(url).startsWith('turn'))
+      );
+      res.set('Cache-Control', 'no-store');
+      res.json({ iceServers, hasTurn, expiresIn: turnConfig.ttlSeconds ?? null });
+    } catch {
+      res.status(502).json({ error: 'TURN credentials are temporarily unavailable' });
+    }
   });
 
   // ── Rooms ───────────────────────────────────────────────────────────────

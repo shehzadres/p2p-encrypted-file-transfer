@@ -50,6 +50,14 @@ export function applyMiddleware(app) {
     message: { error: 'Too many requests — please slow down' },
   }));
 
+  app.use('/api/ice-config', rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many ICE credential requests — please slow down' },
+  }));
+
   app.use('/api', rateLimit({
     windowMs: 60_000,
     limit:    120, // generous ceiling for health checks / ice-config polling

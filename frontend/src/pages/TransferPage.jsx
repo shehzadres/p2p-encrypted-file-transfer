@@ -13,6 +13,7 @@ import { QRPairingModal } from '@/components/qr/QRPairingModal';
 import { useRoom } from '@/hooks/useRoom';
 import { useAppStore, selectActiveTransfers, selectCompletedTransfers } from '@/store/appStore';
 import { buildRoomUrl } from '@/lib/utils';
+import { APP_CONFIG } from '@shared/constants';
 
 export default function TransferPage() {
   const { roomId } = useParams();
@@ -22,6 +23,7 @@ export default function TransferPage() {
   const [copied, setCopied] = useState(false);
   const [showQR, setShowQR] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [fileError, setFileError] = useState('');
   const [queued, setQueued] = useState([]);
   const queuedRef = useRef([]);
 
@@ -48,11 +50,17 @@ export default function TransferPage() {
   }, [isReady, sendFiles]);
 
   const onFiles = useCallback((files) => {
+    const oversized = files.filter((file) => file.size > APP_CONFIG.MAX_FILE_SIZE);
+    const accepted = files.filter((file) => file.size <= APP_CONFIG.MAX_FILE_SIZE);
+    setFileError(oversized.length
+      ? `${oversized.map((file) => file.name).join(', ')} exceed the 10 GB per-file limit and were not added.`
+      : '');
+    if (accepted.length === 0) return;
     if (!isReady) {
-      queuedRef.current = [...queuedRef.current, ...files];
+      queuedRef.current = [...queuedRef.current, ...accepted];
       setQueued([...queuedRef.current]);
     } else {
-      sendFiles(files);
+      sendFiles(accepted);
     }
   }, [isReady, sendFiles]);
 
@@ -112,6 +120,7 @@ export default function TransferPage() {
               <span className="nt-file-limit-note">Up to 10 GB per file</span>
             </div>
             <DropZone onFiles={onFiles} className="nt-dropzone-clean" />
+            {fileError && <p className="text-xs text-danger mt-2" role="alert">{fileError}</p>}
             {queued.length > 0 && (
               <p className="nt-queued-note" role="status" aria-live="polite">
                 {queued.length} file{queued.length === 1 ? '' : 's'} ready to send when the connection is secured.

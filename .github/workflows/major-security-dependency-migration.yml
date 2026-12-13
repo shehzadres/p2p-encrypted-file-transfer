@@ -1,0 +1,65 @@
+name: Major security dependency migration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/major-security-dependency-migration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: p2p-major-security-dependency-migration
+  cancel-in-progress: true
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install current workspaces
+        run: npm install
+      - name: Upgrade vulnerable frontend runtime packages
+        run: npm install --workspace=frontend vite@8.4.2 @vitejs/plugin-react@6.3.1 react-router-dom@7.18.7
+      - name: Apply remaining compatible transitive fixes
+        run: npm audit fix || true
+      - name: Verify clean installation
+        run: npm ci
+      - name: Run unit and protocol tests
+        run: npm test
+      - name: Lint all workspaces
+        run: npm run lint
+      - name: Build frontend
+        run: npm run build
+      - name: Syntax-check backend
+        run: |
+          for f in $(find backend/src backend/config -name "*.js"); do
+            node --check "$f"
+          done
+      - name: Open a reviewable migration branch
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/p2p-major-security-upgrades
+          delete-branch: true
+          commit-message: "fix(deps): upgrade vulnerable router and Vite runtime"
+          title: "fix(deps): upgrade vulnerable router and Vite runtime"
+          body: |
+            This PR upgrades the vulnerable React Router and Vite toolchain to patched major versions and applies compatible transitive fixes.
+
+            Validation runs before the branch is pushed:
+            - clean workspace install
+            - unit and protocol tests
+            - lint for both workspaces
+            - frontend production build
+            - backend syntax checks
+
+            Review the route behavior and production deployment compatibility before merging.
+          labels: dependencies,security

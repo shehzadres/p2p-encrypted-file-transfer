@@ -22,5 +22,10 @@
   "devDependencies": {
     "concurrently": "^8.2.2",
     "prettier": "^3.10.2"
+  },
+  "overrides": {
+    "nodemon": {
+      "minimatch": "11.0.12"
+    }
   }
 }

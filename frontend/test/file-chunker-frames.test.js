@@ -14,8 +14,6 @@ import {
   initCrypto,
   initEncryptStream,
   encryptStreamChunk,
-  createHashState,
-  finaliseHash,
 } from '../src/lib/crypto.js';
 
 test('round-trips control frames', () => {

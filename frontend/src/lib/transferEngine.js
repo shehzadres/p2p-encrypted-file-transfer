@@ -339,9 +339,13 @@ export class TransferEngine extends EventTarget {
 
   // ── Inbound ────────────────────────────────────────────────────────────
 
-  async _handleFileMeta(data) {
-    const { id, encryptedMeta } = data;
-    const fileIndex = this._nextInboundFileIndex++;
+  async _handleFileMeta(data = {}) {
+    const { id, encryptedMeta } = data || {};
+    if (typeof id !== 'string' || id.length < 6 || id.length > 64) return;
+    if (!encryptedMeta || typeof encryptedMeta.nonce !== 'string' ||
+        typeof encryptedMeta.ciphertext !== 'string' ||
+        encryptedMeta.nonce.length > 128 || encryptedMeta.ciphertext.length > 2_000_000) return;
+    const fileIndex = this._nextInboundFileIndex;
     const fileKey   = await deriveFileKey(this._sessionKey, fileIndex);
 
     let meta;
@@ -353,6 +357,18 @@ export class TransferEngine extends EventTarget {
       return;
     }
 
+    if (!meta || typeof meta !== 'object' ||
+        !Number.isSafeInteger(meta.size) || meta.size < 0 ||
+        meta.fileIndex !== fileIndex ||
+        typeof meta.name !== 'string' || meta.name.length < 1 || meta.name.length > 255 ||
+        typeof meta.type !== 'string' || meta.type.length > 255 ||
+        typeof meta.relativePath !== 'string' || meta.relativePath.length > 1024) {
+      zeroKey(fileKey);
+      this._emit('transfer-error', { id, message: 'The sender supplied invalid file metadata.' });
+      return;
+    }
+
+    this._nextInboundFileIndex += 1;
     try {
       assertReceiveDestination(meta, CHUNK_CONFIG.LARGE_FILE_THRESHOLD);
     } catch (error) {
@@ -461,8 +477,7 @@ export class TransferEngine extends EventTarget {
     const isBinary = data instanceof ArrayBuffer || ArrayBuffer.isView(data);
     if (!isBinary) return;
 
-    const raw    = data instanceof ArrayBuffer ? data : data.buffer;
-    const parsed = parseBinaryMessage(raw);
+    const parsed = parseBinaryMessage(data);
     if (!parsed) return;
 
     switch (parsed.type) {

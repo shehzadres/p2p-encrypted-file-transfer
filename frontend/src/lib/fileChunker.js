@@ -32,16 +32,38 @@ import {
   finaliseHash,
 } from './crypto.js';
 import { getReceiveDirectoryHandle, createNestedFileWriter } from './receiveStorage.js';
-// ── Frame type tags ────────────────────────────────────────────────────────
-export const MSG_TYPE_CONTROL = 0x00;
-export const MSG_TYPE_HEADER  = 0x01;
-export const MSG_TYPE_CHUNK   = 0x02;
-export const MSG_TYPE_ACK     = 0x03;
-export const MSG_TYPE_NACK    = 0x04;
+import {
+  MSG_TYPE_CONTROL,
+  MSG_TYPE_HEADER,
+  MSG_TYPE_CHUNK,
+  MSG_TYPE_ACK,
+  MSG_TYPE_NACK,
+  encodeHeader,
+  encodeChunk,
+  encodeAck,
+  encodeNack,
+  encodeControl,
+  parseBinaryMessage,
+} from './protocolFrames.js';
+import { assertCompleteTransfer } from './transferIntegrity.js';
+
+export {
+  MSG_TYPE_CONTROL,
+  MSG_TYPE_HEADER,
+  MSG_TYPE_CHUNK,
+  MSG_TYPE_ACK,
+  MSG_TYPE_NACK,
+  encodeHeader,
+  encodeChunk,
+  encodeAck,
+  encodeNack,
+  encodeControl,
+  parseBinaryMessage,
+} from './protocolFrames.js';
 
 export const NACK_REASON_DECRYPT_FAIL = 0x01;
 export const NACK_REASON_SEQ_MISMATCH = 0x02;
-export const NACK_REASON_TIMEOUT      = 0x03;
+export const NACK_REASON_TIMEOUT = 0x03;
 
 // ── Adaptive chunk sizing ──────────────────────────────────────────────────
 
@@ -361,12 +383,11 @@ export class ReceiveBuffer {
    * @throws IntegrityError on mismatch
    */
   async finalise(senderHash) {
-    if (!this._streamFinalReceived) {
-      throw new Error('Transfer ended without an authenticated final chunk');
-    }
-    if (this.received !== this.meta.size) {
-      throw new Error(`Transfer size mismatch: expected ${this.meta.size} bytes, received ${this.received}`);
-    }
+    assertCompleteTransfer({
+      finalReceived: this._streamFinalReceived,
+      expectedSize: this.meta.size,
+      receivedSize: this.received,
+    });
     const receiverHash = finaliseHash(this.hashState);
     if (receiverHash !== senderHash) {
       throw new IntegrityError(senderHash, receiverHash);
@@ -404,96 +425,6 @@ export function assembleAndDownload(chunks, fileName, mimeType) {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 90_000);
-}
-
-// ── Frame encoders ────────────────────────────────────────────────────────
-
-export function encodeHeader(header) {
-  const buf = new ArrayBuffer(1 + header.byteLength);
-  new DataView(buf).setUint8(0, MSG_TYPE_HEADER);
-  new Uint8Array(buf, 1).set(header);
-  return buf;
-}
-
-export function encodeChunk(seq, ciphertext) {
-  const buf = new ArrayBuffer(9 + ciphertext.byteLength);
-  const dv  = new DataView(buf);
-  dv.setUint8(0, MSG_TYPE_CHUNK);
-  dv.setUint32(1, seq, false);
-  dv.setUint32(5, ciphertext.byteLength, false);
-  new Uint8Array(buf, 9).set(ciphertext);
-  return buf;
-}
-
-export function encodeAck(seq) {
-  const buf = new ArrayBuffer(5);
-  const dv  = new DataView(buf);
-  dv.setUint8(0, MSG_TYPE_ACK);
-  dv.setUint32(1, seq, false);
-  return buf;
-}
-
-export function encodeNack(seq, reason = NACK_REASON_DECRYPT_FAIL) {
-  const buf = new ArrayBuffer(6);
-  const dv  = new DataView(buf);
-  dv.setUint8(0, MSG_TYPE_NACK);
-  dv.setUint32(1, seq, false);
-  dv.setUint8(5, reason);
-  return buf;
-}
-
-export function encodeControl(obj) {
-  const bytes = new TextEncoder().encode(JSON.stringify(obj));
-  const buf   = new ArrayBuffer(1 + bytes.byteLength);
-  new DataView(buf).setUint8(0, MSG_TYPE_CONTROL);
-  new Uint8Array(buf, 1).set(bytes);
-  return buf;
-}
-
-// ── Frame parser ──────────────────────────────────────────────────────────
-
-export function parseBinaryMessage(raw) {
-  let buf;
-  if (raw instanceof ArrayBuffer) {
-    buf = raw;
-  } else if (ArrayBuffer.isView(raw)) {
-    buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
-  } else {
-    return null;
-  }
-  if (buf.byteLength < 1) return null;
-
-  const dv = new DataView(buf);
-  const type = dv.getUint8(0);
-
-  switch (type) {
-    case MSG_TYPE_CONTROL: {
-      if (buf.byteLength < 2) return null;
-      try {
-        const json = new TextDecoder().decode(new Uint8Array(buf, 1));
-        return { type, data: JSON.parse(json) };
-      } catch { return null; }
-    }
-    case MSG_TYPE_HEADER:
-      return buf.byteLength === 25 ? { type, data: new Uint8Array(buf, 1) } : null;
-
-    case MSG_TYPE_CHUNK: {
-      if (buf.byteLength < 10) return null;
-      const seq = dv.getUint32(1, false);
-      const cipherLen = dv.getUint32(5, false);
-      if (cipherLen < 17 || cipherLen !== buf.byteLength - 9) return null;
-      const ciphertext = new Uint8Array(buf, 9, cipherLen);
-      return { type, data: { seq, ciphertext } };
-    }
-    case MSG_TYPE_ACK:
-      return buf.byteLength === 5 ? { type, data: { seq: dv.getUint32(1, false) } } : null;
-
-    case MSG_TYPE_NACK:
-      return buf.byteLength === 6 ? { type, data: { seq: dv.getUint32(1, false), reason: dv.getUint8(5) } } : null;
-
-    default:
-      return null;
-  }
 }
 
 // ── Errors ────────────────────────────────────────────────────────────────

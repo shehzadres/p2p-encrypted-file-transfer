@@ -352,6 +352,7 @@ export class TransferEngine extends EventTarget {
     try {
       meta = await decryptMetadata(this._sessionKey, encryptedMeta.nonce, encryptedMeta.ciphertext, id);
     } catch (err) {
+      this._sendControl(TRANSFER_EVENTS.FILE_ERROR, { id, message: 'The receiver could not authenticate the file metadata.' });
       this._emit('transfer-error', { id, message: err.message });
       zeroKey(fileKey);
       return;
@@ -364,7 +365,9 @@ export class TransferEngine extends EventTarget {
         typeof meta.type !== 'string' || meta.type.length > 255 ||
         typeof meta.relativePath !== 'string' || meta.relativePath.length > 1024) {
       zeroKey(fileKey);
-      this._emit('transfer-error', { id, message: 'The sender supplied invalid file metadata.' });
+      const message = 'The sender supplied invalid file metadata.';
+      this._sendControl(TRANSFER_EVENTS.FILE_ERROR, { id, message });
+      this._emit('transfer-error', { id, message });
       return;
     }
 

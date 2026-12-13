@@ -22,12 +22,16 @@ jobs:
           cache: npm
       - name: Install current lockfile
         run: npm ci
+      - name: Pin the nodemon glob matcher to a patched release
+        run: npm pkg set "overrides.nodemon.minimatch=11.0.12"
       - name: Refresh dependencies within declared semver ranges
         run: npm update --workspaces
       - name: Verify lockfile installation
         run: npm ci
       - name: Run unit and protocol tests
         run: npm test
+      - name: Verify nodemon loads with the patched matcher
+        run: npm exec --workspace=backend -- nodemon --version
       - name: Lint all workspaces
         run: npm run lint
       - name: Build frontend

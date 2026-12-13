@@ -481,7 +481,7 @@ export function parseBinaryMessage(raw) {
       if (buf.byteLength < 10) return null;
       const seq = dv.getUint32(1, false);
       const cipherLen = dv.getUint32(5, false);
-      if (cipherLen === 0 || cipherLen !== buf.byteLength - 9) return null;
+      if (cipherLen < 17 || cipherLen !== buf.byteLength - 9) return null;
       const ciphertext = new Uint8Array(buf, 9, cipherLen);
       return { type, data: { seq, ciphertext } };
     }

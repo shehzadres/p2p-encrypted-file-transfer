@@ -8,13 +8,8 @@ import {
   encodeNack,
   parseBinaryMessage,
   MSG_TYPE_CHUNK,
-  ReceiveBuffer,
-} from '../src/lib/fileChunker.js';
-import {
-  initCrypto,
-  initEncryptStream,
-  encryptStreamChunk,
-} from '../src/lib/crypto.js';
+} from '../src/lib/protocolFrames.js';
+import { assertCompleteTransfer } from '../src/lib/transferIntegrity.js';
 
 test('round-trips control frames', () => {
   const payload = { event: 'FILE_META_ACK', payload: { id: 'transfer-1' } };
@@ -62,24 +57,22 @@ test('rejects non-binary input', () => {
   assert.equal(parseBinaryMessage('not a frame'), null);
 });
 
-test('rejects a transfer that ends without an authenticated final chunk', async () => {
-  await initCrypto();
-  const key = new Uint8Array(32).fill(3);
-  const receiver = new ReceiveBuffer({ size: 0, name: 'empty.bin', type: 'application/octet-stream' }, key, () => {});
-  await assert.rejects(receiver.finalise(''), /without an authenticated final chunk/);
-  receiver.dispose();
+test('rejects a transfer without an authenticated final chunk', () => {
+  assert.throws(
+    () => assertCompleteTransfer({ finalReceived: false, expectedSize: 0, receivedSize: 0 }),
+    /without an authenticated final chunk/,
+  );
 });
 
-test('rejects a finalised stream whose received byte count differs from metadata', async () => {
-  await initCrypto();
-  const key = new Uint8Array(32).fill(5);
-  const sender = initEncryptStream(key);
-  const ciphertext = encryptStreamChunk(sender.state, new Uint8Array([1, 2, 3]), true);
-  const receiver = new ReceiveBuffer({ size: 4, name: 'sample.bin', type: 'application/octet-stream' }, key, () => {});
-  receiver.initDecryptStream(sender.header);
-  const result = await receiver.processChunk(0, ciphertext);
-  assert.equal(result.ok, true);
-  assert.equal(result.isFinal, true);
-  await assert.rejects(receiver.finalise(''), /Transfer size mismatch/);
-  receiver.dispose();
+test('rejects a transfer whose received byte count differs from metadata', () => {
+  assert.throws(
+    () => assertCompleteTransfer({ finalReceived: true, expectedSize: 4, receivedSize: 3 }),
+    /Transfer size mismatch/,
+  );
+});
+
+test('accepts a complete empty-file transfer', () => {
+  assert.doesNotThrow(
+    () => assertCompleteTransfer({ finalReceived: true, expectedSize: 0, receivedSize: 0 }),
+  );
 });

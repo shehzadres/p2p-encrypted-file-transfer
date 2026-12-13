@@ -95,6 +95,9 @@ export async function streamFileEncrypted(
   startSeq     = 0,
 ) {
   const fileSize  = file.size;
+  if (!Number.isSafeInteger(fileSize) || fileSize < 0) throw new TypeError('Invalid file size');
+  if (!Number.isSafeInteger(startOffset) || startOffset < 0 || startOffset > fileSize) throw new RangeError('Invalid resume offset');
+  if (!Number.isSafeInteger(startSeq) || startSeq < 0) throw new RangeError('Invalid resume sequence');
   const chunkSize = adaptiveChunkSize(fileSize);
   const winSize   = adaptiveWindowSize(chunkSize);
 
@@ -106,6 +109,11 @@ export async function streamFileEncrypted(
   // For simplicity (and correctness with secretstream), resume always restarts
   // from startOffset with a fresh stream. The hash covers the full file.
   const hashState = createHashState();
+  for (let hashOffset = 0; hashOffset < startOffset; hashOffset += chunkSize) {
+    const hashEnd = Math.min(hashOffset + chunkSize, startOffset);
+    const prefix = new Uint8Array(await file.slice(hashOffset, hashEnd).arrayBuffer());
+    updateHashState(hashState, prefix);
+  }
 
   // Sliding window state
   // pendingAcks: seq → { resolve, reject, retries, timer, ciphertext }
@@ -149,7 +157,7 @@ export async function streamFileEncrypted(
   let seq    = startSeq;
 
   try {
-    while (offset < fileSize) {
+    while (offset < fileSize || (fileSize === 0 && seq === startSeq)) {
       // ── Pause gate ───────────────────────────────────────────────────
       while (signal.paused && !signal.cancelled) await sleep(150);
       if (signal.cancelled) throw new CancelledError();
@@ -189,7 +197,7 @@ export async function streamFileEncrypted(
       offset += plain.byteLength;
       seq++;
 
-      onProgress?.({ sent: offset, total: fileSize, percent: (offset / fileSize) * 100 });
+      onProgress?.({ sent: offset, total: fileSize, percent: fileSize === 0 ? 100 : (offset / fileSize) * 100 });
 
       // Await the ACK for this specific chunk before reading further
       // (ordered delivery guaranteed by DataChannel; this just enforces the window)
@@ -289,6 +297,9 @@ export class ReceiveBuffer {
     }
     // Sequence check — a seq AHEAD of expected means a genuine gap/desync,
     // which is unrecoverable with a stateful secretstream.
+    if (this._streamFinalReceived) {
+      return { ok: false, errorMsg: 'Received data after the final stream chunk' };
+    }
     if (seq !== this.expectedSeq) {
       return { ok: false, errorMsg: `Expected seq ${this.expectedSeq}, got ${seq}` };
     }
@@ -350,6 +361,12 @@ export class ReceiveBuffer {
    * @throws IntegrityError on mismatch
    */
   async finalise(senderHash) {
+    if (!this._streamFinalReceived) {
+      throw new Error('Transfer ended without an authenticated final chunk');
+    }
+    if (this.received !== this.meta.size) {
+      throw new Error(`Transfer size mismatch: expected ${this.meta.size} bytes, received ${this.received}`);
+    }
     const receiverHash = finaliseHash(this.hashState);
     if (receiverHash !== senderHash) {
       throw new IntegrityError(senderHash, receiverHash);
@@ -436,31 +453,43 @@ export function encodeControl(obj) {
 // ── Frame parser ──────────────────────────────────────────────────────────
 
 export function parseBinaryMessage(raw) {
-  const buf  = raw instanceof ArrayBuffer ? raw : raw.buffer;
-  const dv   = new DataView(buf);
+  let buf;
+  if (raw instanceof ArrayBuffer) {
+    buf = raw;
+  } else if (ArrayBuffer.isView(raw)) {
+    buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  } else {
+    return null;
+  }
+  if (buf.byteLength < 1) return null;
+
+  const dv = new DataView(buf);
   const type = dv.getUint8(0);
 
   switch (type) {
     case MSG_TYPE_CONTROL: {
+      if (buf.byteLength < 2) return null;
       try {
         const json = new TextDecoder().decode(new Uint8Array(buf, 1));
         return { type, data: JSON.parse(json) };
       } catch { return null; }
     }
     case MSG_TYPE_HEADER:
-      return { type, data: new Uint8Array(buf, 1) };
+      return buf.byteLength === 25 ? { type, data: new Uint8Array(buf, 1) } : null;
 
     case MSG_TYPE_CHUNK: {
-      const seq        = dv.getUint32(1, false);
-      const cipherLen  = dv.getUint32(5, false);
+      if (buf.byteLength < 10) return null;
+      const seq = dv.getUint32(1, false);
+      const cipherLen = dv.getUint32(5, false);
+      if (cipherLen === 0 || cipherLen !== buf.byteLength - 9) return null;
       const ciphertext = new Uint8Array(buf, 9, cipherLen);
       return { type, data: { seq, ciphertext } };
     }
     case MSG_TYPE_ACK:
-      return { type, data: { seq: dv.getUint32(1, false) } };
+      return buf.byteLength === 5 ? { type, data: { seq: dv.getUint32(1, false) } } : null;
 
     case MSG_TYPE_NACK:
-      return { type, data: { seq: dv.getUint32(1, false), reason: dv.getUint8(5) } };
+      return buf.byteLength === 6 ? { type, data: { seq: dv.getUint32(1, false), reason: dv.getUint8(5) } } : null;
 
     default:
       return null;

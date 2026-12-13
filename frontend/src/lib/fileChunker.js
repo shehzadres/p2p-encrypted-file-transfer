@@ -32,19 +32,7 @@ import {
   finaliseHash,
 } from './crypto.js';
 import { getReceiveDirectoryHandle, createNestedFileWriter } from './receiveStorage.js';
-import {
-  MSG_TYPE_CONTROL,
-  MSG_TYPE_HEADER,
-  MSG_TYPE_CHUNK,
-  MSG_TYPE_ACK,
-  MSG_TYPE_NACK,
-  encodeHeader,
-  encodeChunk,
-  encodeAck,
-  encodeNack,
-  encodeControl,
-  parseBinaryMessage,
-} from './protocolFrames.js';
+import { encodeHeader, encodeChunk } from './protocolFrames.js';
 import { assertCompleteTransfer } from './transferIntegrity.js';
 
 export {

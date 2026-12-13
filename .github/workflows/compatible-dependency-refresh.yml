@@ -1,0 +1,48 @@
+name: Refresh compatible dependency fixes
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/compatible-dependency-refresh.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install current lockfile
+        run: npm ci
+      - name: Refresh dependencies within declared semver ranges
+        run: npm update --workspaces
+      - name: Verify lockfile installation
+        run: npm ci
+      - name: Run unit and protocol tests
+        run: npm test
+      - name: Lint all workspaces
+        run: npm run lint
+      - name: Build frontend
+        run: npm run build
+      - name: Report remaining advisories
+        run: npm audit --audit-level=high
+      - name: Create dependency review branch
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/compatible-dependency-refresh
+          delete-branch: true
+          commit-message: "fix(deps): refresh compatible dependency versions"
+          title: "fix(deps): refresh compatible dependency versions"
+          body: |
+            Refreshes dependencies to the latest versions permitted by existing semver ranges.
+            Validation includes a clean install, protocol tests, lint, production build, and high-severity audit gate.
+          labels: dependencies,security
